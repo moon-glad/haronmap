@@ -447,6 +447,10 @@ function percentPartsToGridRings(parts, gw, gh) {
   });
 }
 
+// Type MAP_PAGE_VERSION in the browser console to confirm which copy of this page is live.
+const MAP_PAGE_VERSION = 'parent-outlines: highest parent painted last';
+console.info('fantasy-map.html --', MAP_PAGE_VERSION);
+
 let dataWarnings = [];
 function reportDataWarning(message) {
   console.error('[map data]', message);
@@ -710,6 +714,12 @@ img.onload = function () {
     .map((b, idx) => ({ b, idx })) // keep original index for warning messages
     .sort((x, y) => borderDepth(x.b) - borderDepth(y.b));
 
+  // Parent outlines are painted AFTER all the fills, and in the opposite order
+  // to the fills: the deepest parent first, the highest parent last. Edges that
+  // a high-level parent shares with the parents below it coincide exactly, so
+  // whichever is painted last is the one you see; it must be the highest.
+  const outlineQueue = [];
+
   sortedBorders.forEach(({ b, idx }) => {
     try {
       const label = b && (b.name || b.id) || `#${idx + 1}`;
@@ -796,13 +806,17 @@ img.onload = function () {
         const outline = b.closed
           ? L.polygon(partsLatLngs.map(ring => [ring]), outlineStyle)
           : L.polyline(partsLatLngs, outlineStyle);
-        outline.addTo(borderLayer);
+        outlineQueue.push({ depth: borderDepth(b), weight: baseStyle.weight, outline });
       }
     } catch (err) {
       const label = b && (b.name || b.id) || `#${idx + 1}`;
       reportDataWarning(`Border "${label}": ${err.message}`);
     }
   });
+
+  outlineQueue
+    .sort((a, b) => (b.depth - a.depth) || (a.weight - b.weight)) // deepest first (highest parent on top); at equal depth the heavier stroke on top
+    .forEach(({ outline }) => outline.addTo(borderLayer));
 
   try {
     buildLegend(layerGroups, borderLayer);
