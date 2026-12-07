@@ -448,7 +448,7 @@ function percentPartsToGridRings(parts, gw, gh) {
 }
 
 // Type MAP_PAGE_VERSION in the browser console to confirm which copy of this page is live.
-const MAP_PAGE_VERSION = 'parent-outlines: highest parent painted last';
+const MAP_PAGE_VERSION = 'parent-outlines v3: painted by hierarchy level, highest last';
 console.info('fantasy-map.html --', MAP_PAGE_VERSION);
 
 let dataWarnings = [];
@@ -639,6 +639,24 @@ img.onload = function () {
     return depth;
   }
 
+  // Height = how many levels of borders sit BENEATH this one (0 for a leaf).
+  // A child is always lower than its parent, so sorting by height paints every
+  // border above everything beneath it, and a higher-level border (a nation,
+  // two levels up) above a lower-level one (a state) even when they are not
+  // directly related but share an edge.
+  const childrenOf = {};
+  BORDERS.forEach(b => { if (b.parent) (childrenOf[b.parent] = childrenOf[b.parent] || []).push(b); });
+  const heightCache = new Map();
+  function borderHeight(b) {
+    if (!b || !b.id) return 0;
+    if (heightCache.has(b.id)) return heightCache.get(b.id);
+    heightCache.set(b.id, 0); // cycle guard while resolving
+    let height = 0;
+    (childrenOf[b.id] || []).forEach(c => { height = Math.max(height, 1 + borderHeight(c)); });
+    heightCache.set(b.id, height);
+    return height;
+  }
+
   function borderBreadcrumb(b) {
     const chain = [];
     const seen = new Set();
@@ -715,9 +733,10 @@ img.onload = function () {
     .sort((x, y) => borderDepth(x.b) - borderDepth(y.b));
 
   // Parent outlines are painted AFTER all the fills, and in the opposite order
-  // to the fills: the deepest parent first, the highest parent last. Edges that
-  // a high-level parent shares with the parents below it coincide exactly, so
-  // whichever is painted last is the one you see; it must be the highest.
+  // to the fills: the lowest-level parent first, the highest-level parent last.
+  // Edges that a high-level border shares with lower-level ones coincide
+  // exactly, so whichever is painted last is the one you see; it must be the
+  // highest level.
   const outlineQueue = [];
 
   sortedBorders.forEach(({ b, idx }) => {
@@ -806,7 +825,7 @@ img.onload = function () {
         const outline = b.closed
           ? L.polygon(partsLatLngs.map(ring => [ring]), outlineStyle)
           : L.polyline(partsLatLngs, outlineStyle);
-        outlineQueue.push({ depth: borderDepth(b), weight: baseStyle.weight, outline });
+        outlineQueue.push({ height: borderHeight(b), depth: borderDepth(b), weight: baseStyle.weight, outline });
       }
     } catch (err) {
       const label = b && (b.name || b.id) || `#${idx + 1}`;
@@ -815,7 +834,7 @@ img.onload = function () {
   });
 
   outlineQueue
-    .sort((a, b) => (b.depth - a.depth) || (a.weight - b.weight)) // deepest first (highest parent on top); at equal depth the heavier stroke on top
+    .sort((a, b) => (a.height - b.height) || (b.depth - a.depth) || (a.weight - b.weight)) // lowest level first, highest level last (on top); then deeper first; then heavier stroke on top
     .forEach(({ outline }) => outline.addTo(borderLayer));
 
   try {
